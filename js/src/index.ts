@@ -169,6 +169,11 @@ export class ResrApp {
     await this.pub.publish(this.actionsChannel, Buffer.from(packed.buffer, packed.byteOffset, packed.byteLength));
   }
 
+  /** Send a chat message (MiniMessage format) to everyone on the server. */
+  broadcast(message: string): Promise<void> {
+    return this.sendAction("BROADCAST_MESSAGE", "*", { message });
+  }
+
   /** Run a command as the server console. */
   runConsoleCommand(command: string): Promise<void> {
     return this.sendAction("RUN_COMMAND", null, { command, executor: "CONSOLE" });

@@ -25,7 +25,8 @@ class ActionExecutor(private val plugin: JavaPlugin) {
             plugin.logger.warning("Dropped action payload without an 'action' field")
             return
         }
-        val uuid = root.path("uuid").asText("").takeIf { it.isNotEmpty() }?.let {
+        // "*" addresses everyone (BROADCAST_MESSAGE) and is not a player uuid.
+        val uuid = root.path("uuid").asText("").takeIf { it.isNotEmpty() && it != "*" }?.let {
             try {
                 UUID.fromString(it)
             } catch (_: IllegalArgumentException) {
@@ -46,9 +47,14 @@ class ActionExecutor(private val plugin: JavaPlugin) {
     }
 
     private fun execute(action: String, uuid: UUID?, payload: JsonNode) {
-        // Console commands are the only action that does not need an online player.
+        // Console commands and broadcasts do not need an online target player.
         if (action == "RUN_COMMAND" && payload.path("executor").asText("CONSOLE").uppercase() != "PLAYER") {
             runCommand(null, payload)
+            return
+        }
+
+        if (action == "BROADCAST_MESSAGE") {
+            Bukkit.broadcast(miniMessage.deserialize(payload.path("message").asText("")))
             return
         }
 

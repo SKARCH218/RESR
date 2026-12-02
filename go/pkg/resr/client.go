@@ -198,6 +198,11 @@ func (a *App) SendAction(ctx context.Context, action, uuid string, payload map[s
 	return a.rdb.Publish(ctx, a.key("actions"), packed).Err()
 }
 
+// Broadcast sends a chat message (MiniMessage format) to everyone on the server.
+func (a *App) Broadcast(ctx context.Context, message string) error {
+	return a.SendAction(ctx, "BROADCAST_MESSAGE", "*", map[string]any{"message": message})
+}
+
 // RunConsoleCommand runs a command as the server console.
 func (a *App) RunConsoleCommand(ctx context.Context, command string) error {
 	return a.SendAction(ctx, "RUN_COMMAND", "", map[string]any{"command": command, "executor": "CONSOLE"})

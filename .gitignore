@@ -29,3 +29,4 @@ rs/target/
 
 # C++
 c-pp/build/
+js/bun.lock

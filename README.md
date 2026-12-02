@@ -14,7 +14,7 @@ Paper 서버 (RESR-Plugin.jar)                         스크립트 런타임 (p
 | 디렉토리 | 구성 요소 | 스택 |
 |---|---|---|
 | `/` (`src/main`) | **RESR-Plugin** | Kotlin, Paper API 1.21.4, Lettuce, jackson-dataformat-msgpack, ShadowJar |
-| `py/` | RESR-Script-py (기준 레퍼런스) | Python 3.11+, `redis.asyncio`, `msgpack` |
+| `py/` | RESR-Script-py (기준 레퍼런스) | Python 3.11+, 데몬 스레드 + `redis.asyncio`, `msgpack` |
 | `js/` | RESR-Script-js | TypeScript, Node.js 20+ / Bun, `ioredis`, `@msgpack/msgpack` |
 | `kt/` | RESR-Script-kt | Kotlin JVM 21, Coroutines, Lettuce, jackson-msgpack |
 | `go/` | RESR-Script-go | Go 1.23+, `go-redis/v9`, `vmihailenco/msgpack/v5` |
@@ -54,21 +54,42 @@ Redis와 Paper 서버를 띄운 뒤 아래 중 하나를 실행하고 인게임�
 C++ 빌드는 `libhiredis-dev`가 필요하며, redis-plus-plus / msgpack-cxx가 시스템에 없으면 CMake가
 GitHub에서 내려받습니다(`-DRESR_FETCH_DEPS=OFF`로 끌 수 있음).
 
-Python 예시:
+### Python: `async` 없이 쓰는 API
+
+`Server("lobby")`를 만들면 백그라운드 데몬 스레드가 Redis 연결과 수신 루프를 맡습니다. 메인 스레드는
+`while True`, `time.sleep()`, `input()`, Flask 등 평소 방식 그대로 쓰면 되고, 핸들러는 일반 `def`로
+작성합니다(스레드 풀에서 실행되므로 핸들러 안에서 블로킹해도 수신이 멈추지 않습니다).
 
 ```python
-import asyncio
-from resr_script import ResrApp
+from resr import Server
 
-app = ResrApp(server_id="lobby", redis_uri="redis://127.0.0.1:6379")
+lobby = Server("lobby")                       # redis_uri 기본값: redis://127.0.0.1:6379
 
-@app.on_interact(block="DIAMOND_BLOCK", action="RIGHT_CLICK_BLOCK")
-async def handle_diamond(event):
-    await event.player.send_message(f"<aqua>[Python]</aqua> 지연: <yellow>{event.latency_ms():.2f}ms")
-    await event.player.give_item("EMERALD", 1)
+@lobby.on_interact(block="DIAMOND_BLOCK", action="RIGHT_CLICK_BLOCK")
+def handle_diamond(e):
+    e.player.msg(f"<aqua>[Python]</aqua> 클릭 감지! 지연: <yellow>{e.latency}ms")
+    e.player.give("EMERALD", 1)
 
-asyncio.run(app.run())
+lobby.join()                                  # 메인 스레드 유지
 ```
+
+```python
+import time
+from resr import Server
+
+lobby = Server("lobby")
+while True:                                   # examples/hello_loop.py
+    lobby.broadcast("<green>helloworld</green>")
+    time.sleep(1)
+```
+
+| 대상 | 메서드 |
+|---|---|
+| `Server` | `on_interact`, `on_block_break`, `on_chat`, `on_join`, `on_quit`, `on(event, *filters)`, `broadcast(msg)`, `command(cmd)`, `join()`, `close()` |
+| `e.player` | `msg`, `actionbar`, `title`, `give`, `run(cmd, executor="PLAYER")`, `uuid`, `name` |
+| `e` | `event`, `ts`, `latency`(ms), `data` (`e.block`처럼 속성으로도 접근) |
+
+Redis 연결이 끊기면 1초 간격으로 재연결하며 규칙을 다시 등록합니다.
 
 ## 3. 지연 시간(Latency) 비교
 
@@ -118,6 +139,7 @@ COUNT=1000 tools/bench.sh
 
 | 액션 | `payload` |
 |---|---|
+| `BROADCAST_MESSAGE` | `message` (MiniMessage), `uuid` = `"*"` — 서버 전체 채팅 |
 | `SEND_MESSAGE`, `SEND_ACTIONBAR` | `message` (MiniMessage) |
 | `SEND_TITLE` | `title, subtitle, fade_in, stay, fade_out` (틱 단위, 기본 10/70/20) |
 | `GIVE_ITEM` | `material, amount` |
@@ -132,7 +154,7 @@ COUNT=1000 tools/bench.sh
 - `interact`는 주 손(main hand) 이벤트만 발행합니다(Bukkit이 손마다 한 번씩 발생시키는 중복 방지).
   클릭한 블록이 없으면 `block`은 `"AIR"`, 좌표는 플레이어 위치입니다.
 - `RUN_COMMAND`의 `executor`가 `"PLAYER"`가 아니면 콘솔로 실행하며, 이때 `uuid`는 생략할 수 있습니다.
-  그 외 액션은 대상 플레이어가 오프라인이면 조용히 무시됩니다.
+  `BROADCAST_MESSAGE`도 대상 플레이어가 필요 없습니다. 그 외 액션은 대상 플레이어가 오프라인이면 조용히 무시됩니다.
 - 규칙은 스크립트가 종료되어도 Redis Set에 남습니다(다른 스크립트와 규칙을 공유할 수 있기 때문).
   정리하려면 `SREM resr:rules:<id> <rule>` 후 `PUBLISH resr:rules:sync:<id> RELOAD`.
   플러그인은 놓친 알림에 대비해 60초마다 규칙을 다시 읽습니다.

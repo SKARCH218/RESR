@@ -144,6 +144,10 @@ class ResrApp(
         connection.async().publish(actionsChannel, mapper.writeValueAsBytes(body)).await()
     }
 
+    /** Sends a chat message (MiniMessage format) to everyone on the server. */
+    suspend fun broadcast(message: String) =
+        sendAction("BROADCAST_MESSAGE", "*", mapOf("message" to message))
+
     /** Runs a command as the server console. */
     suspend fun runConsoleCommand(command: String) =
         sendAction("RUN_COMMAND", null, mapOf("command" to command, "executor" to "CONSOLE"))

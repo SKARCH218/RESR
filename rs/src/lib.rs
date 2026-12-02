@@ -126,6 +126,11 @@ impl ActionSender {
         Ok(())
     }
 
+    /// Sends a chat message (MiniMessage format) to everyone on the server.
+    pub async fn broadcast(&self, message: &str) -> Result {
+        self.send("BROADCAST_MESSAGE", Some("*"), MessagePayload { message }).await
+    }
+
     /// Runs a command as the server console.
     pub async fn run_console_command(&self, command: &str) -> Result {
         self.send("RUN_COMMAND", None, CommandPayload { command, executor: "CONSOLE" }).await

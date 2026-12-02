@@ -281,6 +281,16 @@ public:
         return {rules.begin(), rules.end()};
     }
 
+    /// Sends a chat message (MiniMessage format) to everyone. Only valid while `run()` is active.
+    void broadcast(std::string_view message) const {
+        if (!actions_) throw std::logic_error("resr: app is not running; call run() first");
+        actions_->send("BROADCAST_MESSAGE", "*", [&](detail::Packer& pk) {
+            pk.pack_map(1);
+            detail::pack_str(pk, "message");
+            detail::pack_str(pk, message);
+        });
+    }
+
     /// Runs a command as the server console. Only valid while `run()` is active.
     void run_console_command(std::string_view command) const {
         if (!actions_) throw std::logic_error("resr: app is not running; call run() first");
