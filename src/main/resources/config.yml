@@ -1,0 +1,5 @@
+# Identifies this server in every Redis key/channel: resr:<kind>:<server-id>
+server-id: "lobby"
+
+# Redis connection URI (redis://[user:password@]host:port[/db], rediss:// for TLS)
+redis-uri: "redis://127.0.0.1:6379"

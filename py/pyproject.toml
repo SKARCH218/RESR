@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "resr-script"
+version = "0.1.0"
+description = "RESR-Script-py: asyncio SDK for the RESR (Redis Event Send & Receive) Paper bridge"
+requires-python = ">=3.11"
+dependencies = [
+    "redis>=5.2.0",
+    "msgpack>=1.1.0",
+]
+
+[tool.setuptools]
+packages = ["resr_script"]

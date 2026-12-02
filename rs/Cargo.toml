@@ -1,0 +1,13 @@
+[package]
+name = "resr-script"
+version = "0.1.0"
+edition = "2021"
+description = "RESR-Script-rs: tokio SDK for the RESR (Redis Event Send & Receive) Paper bridge"
+license = "MIT"
+
+[dependencies]
+tokio = { version = "1", features = ["full"] }
+redis = { version = "0.27", features = ["tokio-comp"] }
+rmp-serde = "1.3"
+serde = { version = "1", features = ["derive"] }
+futures-util = { version = "0.3", default-features = false }

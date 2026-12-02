@@ -1,0 +1,6 @@
+name: RESR-Plugin
+version: '${version}'
+main: kr.zepick.resr.ResrPlugin
+api-version: '1.21'
+description: Redis Event Send & Receive - bridges Paper events and actions over Redis Pub/Sub + MessagePack
+author: zepick

@@ -1,0 +1,31 @@
+# Gradle / JVM
+.gradle/
+build/
+kt/build/
+kt/.gradle/
+.kotlin/
+*.class
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# Python
+__pycache__/
+*.egg-info/
+.venv/
+dist/
+
+# Node
+node_modules/
+js/dist/
+
+# Go
+go/bin/
+
+# Rust
+rs/target/
+
+# C++
+c-pp/build/

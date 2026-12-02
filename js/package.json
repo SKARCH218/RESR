@@ -1,0 +1,25 @@
+{
+  "name": "resr-script",
+  "version": "0.1.0",
+  "description": "RESR-Script-js: Node.js/Bun SDK for the RESR (Redis Event Send & Receive) Paper bridge",
+  "type": "module",
+  "main": "dist/src/index.js",
+  "types": "dist/src/index.d.ts",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "example": "tsc && node dist/examples/diamond_test.js",
+    "example:bun": "bun run examples/diamond_test.ts"
+  },
+  "dependencies": {
+    "@msgpack/msgpack": "^3.0.0",
+    "ioredis": "^5.4.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.0",
+    "typescript": "^5.7.0"
+  }
+}
