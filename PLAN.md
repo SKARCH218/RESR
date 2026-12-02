@@ -5,7 +5,10 @@
 * **핵심 설계 원칙:**
   1. **Zero-Waste Filtering (Push-down):** 스크립트 런타임이 등록한 구독 규칙(`resr:rules:<server_id>`)을 Paper 플러그인 메모리에 동기화하여, 조건에 부합하는 이벤트만 직렬화 및 발행한다.
   2. **Non-blocking Execution:** Paper 플러그인의 Redis 수신부는 Netty/비동기 스레드에서 동작하며, 실제 Bukkit API 호출만 `Bukkit.getScheduler().runTask()`로 메인 스레드에 위임한다.
-  3. **Idiomatic & Ergonomic SDKs:** 각 언어의 가장 자연스러운 문법을 제공한다. 특히 `RESR-Script-py`는 백그라운드 데몬 스레드에서 비동기 Redis 엔진을 구동하여, 사용자가 메인 스레드에서 일반 `while True`, `time.sleep(1)`, `input()`, `Flask`, 동기 `def` 핸들러를 제약 없이 그대로 작성할 수 있게 한다.
+  3. **Pure Synchronous Python & Multi-Process Isolation (`RESR-Script-py`):**
+     * 스크립트 작성자에게 복잡한 `async/await`나 이벤트 루프 관리를 노출하지 않는다.
+     * `Server("lobby")` 내부 백그라운드 데몬 스레드가 Redis I/O를 전담하고, `ThreadPoolExecutor(max_workers=100)`으로 이벤트를 병렬 디스패치한다.
+     * 복잡한 동시성 제어 대신 **역할/기능별로 `.py` 파일을 분리하여 독립 프로세스로 실행**하는 것을 표준 아키텍처로 채택한다. (GIL 우회, 장애 격리, 무중단 부분 재시작 달성)
   4. **Language-Agnostic Protocol:** 모든 언어별 SDK(`py`, `js`, `kt`, `go`, `rs`, `c-pp`)는 완전히 동일한 Redis 채널 및 MessagePack 스키마를 구현하여 `RESR-Plugin.jar` 수정 없이 호환된다.
 
 ---
@@ -29,13 +32,13 @@ RESR-Plugin/
 │   └── resources/
 │       ├── plugin.yml             # name: RESR-Plugin, api-version: '1.21'
 │       └── config.yml             # server-id: "lobby", redis-uri: "redis://127.0.0.1:6379"
-├── py/                            # [Python 3.11+] RESR-Script-py (Daemon Thread + asyncio + redis + msgpack)
+├── py/                            # [Python 3.11+] RESR-Script-py (Daemon Thread + ThreadPool + redis + msgpack)
 │   ├── pyproject.toml
 │   ├── resr/
-│   │   └── __init__.py            # Server, Player, Event (백그라운드 데몬 루프 내장)
+│   │   └── __init__.py            # Server, Player, Event (순정 동기 API 제공)
 │   └── examples/
-│       ├── hello_loop.py          # while True + time.sleep(1) helloworld 테스트
-│       └── diamond_test.py        # 표준 다이아몬드 블록 클릭 테스트
+│       ├── hello_loop.py          # 독립 프로세스 1: 1초 주기 helloworld 방송
+│       └── diamond_test.py        # 독립 프로세스 2: 다이아몬드 블록 클릭 이벤트 처리
 ├── js/                            # [Node.js 20+ / Bun] RESR-Script-js (ioredis + @msgpack/msgpack)
 │   ├── package.json
 │   ├── src/index.ts
@@ -65,6 +68,7 @@ RESR-Plugin/
 
 ### 3.1 Redis 키 및 Pub/Sub 채널 명세
 * **구독 규칙 저장소 (Redis Set):** `resr:rules:<server_id>`
+  * 여러 개의 스크립트 프로세스가 동시에 같은 `<server_id>`에 접속하더라도 `SADD`를 통해 규칙이 합집합(Union)으로 자동 병합된다.
   * 규칙 포맷: `<event_type>:<filter_1>:<filter_2>` (와일드카드 `*` 허용)
   * 예시:
     * `interact:DIAMOND_BLOCK:RIGHT_CLICK_BLOCK`
@@ -134,37 +138,39 @@ RESR-Plugin/
   * 리스너(`FilteredEventListener`)는 `EventPriority.MONITOR`, `ignoreCancelled = true`로 동작하며, 메모리 Set에 일치하는 규칙(정확 일치 또는 와일드카드 `*`)이 없으면 즉시 `return`한다.
   * `ActionExecutor`는 수신된 MessagePack을 역직렬화한 뒤 `Bukkit.getScheduler().runTask(plugin, Runnable { ... })` 내부에서 대상 플레이어(`Bukkit.getPlayer(UUID)`) 또는 전체 브로드캐스트(`BROADCAST_MESSAGE`) 액션을 실행한다.
 
-### Phase 2: `py/` (`RESR-Script-py`) — 순정 파이썬 스타일 기준 SDK
+### Phase 2: `py/` (`RESR-Script-py`) — 순정 동기 파이썬 & 멀티 프로세스 표준 SDK
 * **기술 스택:** Python 3.11+, `redis>=5.2.0` (`redis.asyncio`), `msgpack>=1.1.0`
-* **핵심 아키텍처 (Zero-Boilerplate Pythonic API):**
-  * `Server("lobby")` 인스턴스 생성 시 내부 백그라운드 **데몬 스레드**에서 전용 `asyncio` 이벤트 루프와 Redis 연결을 자동 시작한다.
-  * 사용자는 `async`/`await` 없이 메인 스레드에서 `while True:`, `time.sleep(1)`, `input()`, `Flask` 서버 실행 등 순정 파이썬 문법을 그대로 사용한다.
-  * 이벤트 수신 시 등록된 동기 `def` 핸들러는 `loop.run_in_executor()` 스레드 풀에 위임되어, 핸들러 내부에서 `time.sleep()`이나 블로킹 I/O를 호출해도 Redis 수신 루프가 절대 멈추지 않는다.
-* **사용자 코드 예시 1 (`examples/hello_loop.py`):**
-  ```python
-  import time
-  from resr import Server
+* **핵심 아키텍처:**
+  * `Server("lobby")` 생성 시 백그라운드 **데몬 스레드**에서 내부 `asyncio` 이벤트 루프와 Redis 연결을 시작한다.
+  * 수신된 이벤트는 `ThreadPoolExecutor(max_workers=100)`을 통해 일반 `def` 핸들러로 디스패치한다. 따라서 핸들러 내부에서 `time.sleep()`, `requests.post()`, `input()` 등 블로킹 I/O를 사용해도 수신 루프가 멈추지 않는다.
+  * `lobby.broadcast()`, `e.player.msg()`, `e.player.give()` 등 모든 액션 메서드는 내부적으로 `asyncio.run_coroutine_threadsafe()`를 통해 즉시 발행 큐에 전달되므로 일반 동기 코드에서 한 줄로 호출한다.
+  * `lobby.join()` (또는 `lobby.wait()`) 헬퍼를 제공하여, `while True` 루프가 없는 이벤트 전용 스크립트도 메인 스레드가 종료되지 않고 Ctrl+C(`KeyboardInterrupt`)로 깔끔하게 종료될 수 있게 한다.
+* **권장 운영 패턴 (기능별 `.py` 프로세스 분리):**
+  * **프로세스 1 (`examples/hello_loop.py`):** 주기적 루프 전담
+    ```python
+    import time
+    from resr import Server
 
-  lobby = Server("lobby")
+    lobby = Server("lobby")
 
-  while True:
-      lobby.broadcast("<green>helloworld</green>")
-      print("Sent: helloworld")
-      time.sleep(1)
-  ```
-* **사용자 코드 예시 2 (`examples/diamond_test.py`):**
-  ```python
-  from resr import Server
+    while True:
+        lobby.broadcast("<green>helloworld</green>")
+        print("Sent: helloworld")
+        time.sleep(1)
+    ```
+  * **프로세스 2 (`examples/diamond_test.py`):** 인게임 이벤트 전담
+    ```python
+    from resr import Server
 
-  lobby = Server("lobby")
+    lobby = Server("lobby")
 
-  @lobby.on_interact(block="DIAMOND_BLOCK", action="RIGHT_CLICK_BLOCK")
-  def handle_diamond(e):
-      e.player.msg(f"<aqua>[Python]</aqua> 클릭 감지! 지연: <yellow>{e.latency}ms")
-      e.player.give("EMERALD", 1)
+    @lobby.on_interact(block="DIAMOND_BLOCK", action="RIGHT_CLICK_BLOCK")
+    def handle_diamond(e):
+        e.player.msg(f"<aqua>[Python]</aqua> 클릭 감지! 지연: <yellow>{e.latency}ms")
+        e.player.give("EMERALD", 1)
 
-  lobby.join()  # 메인 스레드 유지 (또는 사용자의 while True / Flask 루프)
-  ```
+    lobby.join()
+    ```
 
 ### Phase 3: 다국어 SDK (`js/`, `kt/`, `go/`, `rs/`, `c-pp/`)
 * 각 폴더에 독립 실행 가능한 패키지와 동일한 **"다이아몬드 블록 우클릭 → 지연시간 계산 메시지 출력 + 에메랄드 1개 지급"** 테스트 예제를 작성한다.
@@ -183,7 +189,7 @@ RESR-Plugin/
    * `settings.gradle.kts`, `build.gradle.kts`, Kotlin 소스 작성 후 `./gradlew shadowJar` 실행하여 `build/libs/RESR-Plugin.jar` 정상 생성 확인.
 2. **[Step 2] `py/` (`RESR-Script-py`) 구현 및 기준 동작 검증**
    * `resr/__init__.py` 및 `examples/hello_loop.py`, `examples/diamond_test.py` 작성.
-   * 로컬 Redis 및 Paper 서버에서 `hello_loop.py`(1초 간격 `helloworld` 출력)와 `diamond_test.py`(다이아몬드 블록 우클릭 반응) 정상 동작 확인.
+   * 로컬 Redis 및 Paper 서버에서 `hello_loop.py`와 `diamond_test.py`를 **두 개의 별도 터미널 프로세스**로 동시 실행하여 정상 공존 및 동작 확인.
 3. **[Step 3] `js/` 및 `go/` SDK 구현**
    * `RESR-Script-js`와 `RESR-Script-go` 구현 및 컴파일(`tsc` / `go build`) 검증.
 4. **[Step 4] `kt/`, `rs/`, `c-pp/` SDK 구현**

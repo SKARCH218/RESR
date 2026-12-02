@@ -4,6 +4,11 @@ No ``async``/``await`` needed. ``Server("lobby")`` starts a background daemon th
 owns an asyncio loop and the Redis connections; your main thread stays free for
 ``while True``, ``time.sleep()``, ``input()``, Flask, ... Handlers are ordinary ``def``
 functions executed on a thread pool, so blocking inside one never stalls event reception.
+Actions (``broadcast``, ``player.msg``, ...) return immediately: they are handed to the
+background thread's publish queue and sent in call order.
+
+The recommended way to scale is one ``.py`` file per feature, each run as its own process
+against the same server id; their rules merge in Redis automatically.
 
     from resr import Server
 
@@ -26,6 +31,7 @@ Wire Protocol v1 (see PLAN.md, section 3):
 from __future__ import annotations
 
 import asyncio
+import atexit
 import inspect
 import logging
 import threading
@@ -37,7 +43,7 @@ import msgpack
 import redis.asyncio as aioredis
 
 __all__ = ["Server", "Player", "Event"]
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 log = logging.getLogger("resr")
 
@@ -155,7 +161,7 @@ class Server:
         server_id: str = "lobby",
         redis_uri: str = "redis://127.0.0.1:6379",
         *,
-        max_workers: int = 32,
+        max_workers: int = 100,
         connect_timeout: float = 5.0,
     ) -> None:
         self.server_id = server_id
@@ -171,6 +177,9 @@ class Server:
         self._loop = asyncio.new_event_loop()
         self._redis: aioredis.Redis | None = None
         self._main_task: asyncio.Task[None] | None = None
+        self._outbox: asyncio.Queue[tuple[str, bytes]] = asyncio.Queue()
+        self._pending = 0  # actions queued but not yet published
+        self._idle = threading.Condition()
         self._ready = threading.Event()
         self._closed = threading.Event()
         self._startup_error: BaseException | None = None
@@ -183,6 +192,8 @@ class Server:
         if self._startup_error is not None:
             self.close()
             raise ConnectionError(f"could not connect to Redis at {redis_uri}: {self._startup_error}")
+        # Actions are fire-and-forget, so give queued ones a moment to leave at interpreter exit.
+        atexit.register(self.flush, 2.0)
 
     # ------------------------------------------------------------------ registration
 
@@ -233,11 +244,30 @@ class Server:
         self.send_action("RUN_COMMAND", None, {"command": command, "executor": "CONSOLE"})
 
     def send_action(self, action: str, uuid: str | None, payload: dict[str, Any]) -> None:
-        """Publish a raw action payload (Wire Protocol v1, section 3.3)."""
+        """Queue a raw action payload (Wire Protocol v1, section 3.3) and return immediately.
+
+        Actions are published by the background thread in the order they were queued.
+        """
+        if self._closed.is_set():
+            raise RuntimeError("Server is closed")
         body: dict[str, Any] = {"action": action, "payload": payload}
         if uuid is not None:
             body["uuid"] = uuid
-        self._call(self._publish(self._actions_channel, msgpack.packb(body, use_bin_type=True)))
+        item = (self._actions_channel, msgpack.packb(body, use_bin_type=True))
+        with self._idle:
+            self._pending += 1
+        try:
+            self._loop.call_soon_threadsafe(self._outbox.put_nowait, item)
+        except RuntimeError:  # loop already closed
+            self._done_one()
+            raise RuntimeError("Server is closed") from None
+
+    def flush(self, timeout: float | None = None) -> bool:
+        """Wait until every queued action was published. Returns False on timeout."""
+        if threading.current_thread() is self._thread:
+            return self._pending == 0
+        with self._idle:
+            return self._idle.wait_for(lambda: self._pending == 0 or self._closed.is_set(), timeout)
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -249,11 +279,16 @@ class Server:
         except KeyboardInterrupt:
             self.close()
 
+    wait = join
+
     def close(self) -> None:
-        """Stop the background thread and release the connections."""
+        """Publish what is still queued, then stop the background thread."""
         if self._closed.is_set():
             return
+        self.flush(2.0)
         self._closed.set()
+        with self._idle:
+            self._idle.notify_all()
         if self._thread.is_alive():
             self._loop.call_soon_threadsafe(lambda: self._main_task and self._main_task.cancel())
             if threading.current_thread() is not self._thread:
@@ -269,7 +304,7 @@ class Server:
     # ------------------------------------------------------------------ internals
 
     def _call(self, coro: Any) -> None:
-        """Run ``coro`` on the background loop; waits for it unless already on that loop."""
+        """Run ``coro`` on the background loop and wait for it (used for rule registration)."""
         if self._closed.is_set():
             coro.close()
             raise RuntimeError("Server is closed")
@@ -278,9 +313,25 @@ class Server:
             return
         asyncio.run_coroutine_threadsafe(coro, self._loop).result(timeout=10.0)
 
-    async def _publish(self, channel: str, body: bytes | str) -> None:
+    def _done_one(self) -> None:
+        with self._idle:
+            self._pending -= 1
+            if self._pending == 0:
+                self._idle.notify_all()
+
+    async def _publisher(self) -> None:
+        """Single consumer of the outbox: keeps actions in call order."""
         assert self._redis is not None
-        await self._redis.publish(channel, body)
+        while True:
+            channel, body = await self._outbox.get()
+            try:
+                await self._redis.publish(channel, body)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - actions are not retried
+                log.warning("dropped an action, Redis publish failed: %s", exc)
+            finally:
+                self._done_one()
 
     async def _register_rules(self, rules: list[str]) -> None:
         assert self._redis is not None
@@ -300,12 +351,15 @@ class Server:
         finally:
             self._ready.set()
             self._closed.set()
+            with self._idle:
+                self._idle.notify_all()
             self._loop.close()
 
     async def _main(self) -> None:
         self._redis = aioredis.from_url(self.redis_uri)
         try:
             await self._redis.ping()  # fail fast: the constructor reports this error
+            publisher = self._loop.create_task(self._publisher())
             first = True
             while True:
                 pubsub = self._redis.pubsub()
@@ -332,6 +386,8 @@ class Server:
                     except Exception:  # noqa: BLE001 - already disconnected
                         pass
         finally:
+            if "publisher" in locals():
+                publisher.cancel()
             await self._redis.aclose()
 
     def _dispatch(self, raw: bytes) -> None:

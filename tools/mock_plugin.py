@@ -98,6 +98,8 @@ async def main() -> int:
         except Exception as exc:  # noqa: BLE001
             errors.append(f"malformed action payload: {exc!r}")
             return
+        if kind == "BROADCAST_MESSAGE":
+            return  # another script process sharing this server id (e.g. hello_loop)
         if target not in sent:
             errors.append(f"{kind} for unexpected uuid {target} (ignored event leaked?)")
         elif kind == "SEND_MESSAGE":

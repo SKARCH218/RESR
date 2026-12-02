@@ -85,11 +85,30 @@ while True:                                   # examples/hello_loop.py
 
 | 대상 | 메서드 |
 |---|---|
-| `Server` | `on_interact`, `on_block_break`, `on_chat`, `on_join`, `on_quit`, `on(event, *filters)`, `broadcast(msg)`, `command(cmd)`, `join()`, `close()` |
+| `Server` | `on_interact`, `on_block_break`, `on_chat`, `on_join`, `on_quit`, `on(event, *filters)`, `broadcast(msg)`, `command(cmd)`, `join()` / `wait()`, `flush()`, `close()` |
 | `e.player` | `msg`, `actionbar`, `title`, `give`, `run(cmd, executor="PLAYER")`, `uuid`, `name` |
 | `e` | `event`, `ts`, `latency`(ms), `data` (`e.block`처럼 속성으로도 접근) |
 
-Redis 연결이 끊기면 1초 간격으로 재연결하며 규칙을 다시 등록합니다.
+- **액션은 즉시 반환**: `broadcast`, `msg`, `give` 등은 백그라운드 스레드의 발행 큐에 넣고 바로 돌아오며,
+  호출 순서대로 발행됩니다. 발행 실패는 예외가 아니라 `resr` 로거의 경고로 남습니다. 스크립트 종료 시
+  남은 큐는 최대 2초간 비워지고, 직접 기다리려면 `lobby.flush()`를 쓰면 됩니다.
+- **핸들러 풀**: `ThreadPoolExecutor(max_workers=100)` (`Server(..., max_workers=N)`으로 조정).
+- **재연결**: Redis 연결이 끊기면 1초 간격으로 재연결하며 규칙을 다시 등록합니다.
+- `lobby.join()`(별칭 `lobby.wait()`)은 Ctrl+C로 조용히 종료됩니다.
+
+### 권장 운영 패턴: 기능별 `.py` 프로세스 분리
+
+기능마다 `.py` 파일을 나눠 **각각 독립 프로세스로** 같은 `server_id`에 붙이는 것을 표준으로 합니다.
+규칙은 Redis Set에 `SADD`되므로 프로세스들의 규칙이 합집합으로 합쳐지고, 한 프로세스가 죽거나
+재시작해도 나머지는 영향을 받지 않습니다.
+
+```bash
+python examples/hello_loop.py      # 터미널 1: 1초마다 helloworld 방송
+python examples/diamond_test.py    # 터미널 2: 다이아몬드 블록 클릭 처리
+```
+
+같은 규칙을 등록한 프로세스가 여럿이면 이벤트가 각 프로세스에 모두 전달되어 핸들러가 프로세스 수만큼
+실행된다는 점에 유의하세요(Pub/Sub은 분배가 아니라 방송입니다).
 
 ## 3. 지연 시간(Latency) 비교
 
