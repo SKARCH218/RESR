@@ -17,6 +17,7 @@ COUNT="${COUNT:-500}"
 PYTHON="${PYTHON:-python3}"
 LOG_DIR="$(mktemp -d)"
 [ $# -eq 0 ] && set -- py js
+status=0   # becomes 1 as soon as any SDK fails, so CI can gate on it
 
 build() { # prints nothing on success, the build log on failure
   if ! "$@" >"$LOG_DIR/build.log" 2>&1; then cat "$LOG_DIR/build.log"; return 1; fi
@@ -27,8 +28,8 @@ for sdk in "$@"; do
     py)  build true;                                       cmd=(env PYTHONPATH=py "$PYTHON" py/examples/diamond_test.py) ;;
     js)  build sh -c 'cd js && npm install --silent && npx tsc'; cmd=(node js/dist/examples/diamond_test.js) ;;
     bun) build sh -c 'cd js && bun install --silent';      cmd=(bun run js/examples/diamond_test.ts) ;;
-    *)   echo "[$sdk] unknown SDK (expected: py js bun)"; continue ;;
-  esac || { echo "[$sdk] SKIP: build failed"; continue; }
+    *)   echo "[$sdk] unknown SDK (expected: py js bun)"; status=1; continue ;;
+  esac || { echo "[$sdk] SKIP: build failed"; status=1; continue; }
 
   "$PYTHON" - <<PY
 import os, redis
@@ -37,6 +38,7 @@ PY
   "${cmd[@]}" >"$LOG_DIR/$sdk.log" 2>&1 &
   pid=$!
   "$PYTHON" tools/mock_plugin.py --label "$sdk" --count "$COUNT" \
-    --server-id "$RESR_SERVER_ID" --redis-uri "$RESR_REDIS_URI" || tail -n 5 "$LOG_DIR/$sdk.log"
+    --server-id "$RESR_SERVER_ID" --redis-uri "$RESR_REDIS_URI" || { tail -n 5 "$LOG_DIR/$sdk.log"; status=1; }
   pkill -TERM -P "$pid" 2>/dev/null; kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
 done
+exit $status

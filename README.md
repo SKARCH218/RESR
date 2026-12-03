@@ -126,6 +126,21 @@ COUNT=1000 tools/bench.sh
 
 이 수치에는 측정기(Python) 자체의 오버헤드가 포함되므로 절대값보다 언어 간 상대 비교용으로 보세요.
 
+## 테스트
+
+모든 테스트는 로컬 Redis(`RESR_REDIS_URI`, 기본 `redis://127.0.0.1:6379`)만 있으면 되고, 없으면 건너뜁니다.
+테스트용 가짜 플러그인이 Paper 쪽 프로토콜을 흉내 내며, 각 테스트는 고유한 `server-id`를 써서 서로 간섭하지 않습니다.
+
+```bash
+cd py && pip install -e ".[test]" && python -m pytest      # Python SDK
+cd js && npm ci && npm test                                  # JS SDK (node --test)
+./gradlew test                                               # 플러그인 (RuleIndex 단위 테스트)
+tools/bench.sh                                               # 공용 diamond_test 시나리오 (실패 시 종료 코드 1)
+```
+
+GitHub Actions(`.github/workflows/ci.yml`)가 push/PR마다 위 네 가지를 실행합니다.
+Bukkit API를 만지는 부분(이벤트 리스너, `ActionExecutor`)은 단위 테스트가 없고, 실제 Paper 서버에서 수동으로 확인했습니다.
+
 ## 4. Wire Protocol v1 요약
 
 | 키 / 채널 | 종류 | 방향 | 내용 |
