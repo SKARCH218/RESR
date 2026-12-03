@@ -5,7 +5,7 @@ Paper(Minecraft 1.21.4+) 서버의 게임 이벤트를 **Redis Pub/Sub + Message
 설계 명세는 [PLAN.md](PLAN.md)를 참고하세요.
 
 ```
-Paper 서버 (RESR-Plugin.jar)                         스크립트 런타임 (py / js / kt / go / rs / c-pp)
+Paper 서버 (RESR-Plugin.jar)                         스크립트 런타임 (py / js)
   이벤트 ── 규칙 필터 ── PUBLISH resr:events:<id>  ──►  핸들러 실행
   메인 스레드에서 액션 실행 ◄── resr:actions:<id>  ◄──  player.send_message(), give_item() ...
   규칙 캐시 ◄── SMEMBERS resr:rules:<id> ◄── "RELOAD" on resr:rules:sync:<id> ◄── SADD (스크립트 시작 시)
@@ -16,10 +16,6 @@ Paper 서버 (RESR-Plugin.jar)                         스크립트 런타임 (p
 | `/` (`src/main`) | **RESR-Plugin** | Kotlin, Paper API 1.21.4, Lettuce, jackson-dataformat-msgpack, ShadowJar |
 | `py/` | RESR-Script-py (기준 레퍼런스) | Python 3.11+, 데몬 스레드 + `redis.asyncio`, `msgpack` |
 | `js/` | RESR-Script-js | TypeScript, Node.js 20+ / Bun, `ioredis`, `@msgpack/msgpack` |
-| `kt/` | RESR-Script-kt | Kotlin JVM 21, Coroutines, Lettuce, jackson-msgpack |
-| `go/` | RESR-Script-go | Go 1.23+, `go-redis/v9`, `vmihailenco/msgpack/v5` |
-| `rs/` | RESR-Script-rs | Rust 2021, `tokio`, `redis`, `rmp-serde` |
-| `c-pp/` | RESR-Script-cpp | C++20, CMake, redis-plus-plus, msgpack-cxx |
 | `tools/` | 모의 플러그인 / 벤치마크 | Python |
 
 ## 1. 플러그인 빌드 및 설치
@@ -46,13 +42,6 @@ Redis와 Paper 서버를 띄운 뒤 아래 중 하나를 실행하고 인게임�
 | Python | `cd py && pip install -e . && python examples/diamond_test.py` |
 | Node.js | `cd js && npm install && npm run example` |
 | Bun | `cd js && bun install && bun run example:bun` |
-| Kotlin | `cd kt && ./gradlew run` |
-| Go | `cd go && go run ./cmd/diamond_test` |
-| Rust | `cd rs && cargo run --release --example diamond_test` |
-| C++ | `cd c-pp && cmake -S . -B build && cmake --build build -j && ./build/diamond_test` |
-
-C++ 빌드는 `libhiredis-dev`가 필요하며, redis-plus-plus / msgpack-cxx가 시스템에 없으면 CMake가
-GitHub에서 내려받습니다(`-DRESR_FETCH_DEPS=OFF`로 끌 수 있음).
 
 ### Python: `async` 없이 쓰는 API
 
@@ -123,7 +112,7 @@ epoch ms)입니다. `ts`가 정수 ms이므로 해상도는 1ms이고, 서버와
 ```bash
 pip install redis msgpack
 tools/bench.sh                # 전체 SDK 빌드 + 실행 + 측정
-tools/bench.sh py go rs       # 일부만
+tools/bench.sh py             # 일부만
 COUNT=1000 tools/bench.sh
 ```
 
@@ -133,9 +122,6 @@ COUNT=1000 tools/bench.sh
 [py]  OK  n=200  round-trip ms: min=0.465 p50=0.809 p95=1.442 p99=3.500
 [js]  OK  n=200  round-trip ms: min=0.455 p50=0.802 p95=2.659 p99=5.842
 [bun] OK  n=200  round-trip ms: min=0.432 p50=0.760 p95=1.653 p99=2.857
-[go]  OK  n=200  round-trip ms: min=0.467 p50=0.707 p95=0.960 p99=1.631
-[rs]  OK  n=200  round-trip ms: min=0.395 p50=0.708 p95=0.945 p99=3.091
-[kt]  OK  n=200  round-trip ms: min=1.240 p50=1.912 p95=62.87 p99=82.94   # JIT 워밍업 포함
 ```
 
 이 수치에는 측정기(Python) 자체의 오버헤드가 포함되므로 절대값보다 언어 간 상대 비교용으로 보세요.

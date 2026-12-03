@@ -1,9 +1,6 @@
 # Gradle / JVM
 .gradle/
 build/
-kt/build/
-kt/.gradle/
-.kotlin/
 *.class
 
 # IDE
@@ -21,12 +18,4 @@ dist/
 node_modules/
 js/dist/
 
-# Go
-go/bin/
-
-# Rust
-rs/target/
-
-# C++
-c-pp/build/
 js/bun.lock
