@@ -17,6 +17,8 @@ dependencies {
     implementation("io.lettuce:lettuce-core:6.5.1.RELEASE")
     implementation("org.msgpack:jackson-dataformat-msgpack:0.9.8")
     implementation("com.fasterxml.jackson.module:jackson-module-kotlin:2.18.2")
+
+    testImplementation(kotlin("test"))
 }
 
 kotlin {
@@ -24,6 +26,10 @@ kotlin {
 }
 
 tasks {
+    test {
+        useJUnitPlatform()
+    }
+
     processResources {
         val props = mapOf("version" to project.version)
         inputs.properties(props)

@@ -7,8 +7,14 @@
     "declaration": true,
     "outDir": "dist",
     "rootDir": ".",
-    "types": ["node"],
+    "types": [
+      "node"
+    ],
     "skipLibCheck": true
   },
-  "include": ["src", "examples"]
+  "include": [
+    "src",
+    "examples",
+    "test"
+  ]
 }

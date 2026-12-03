@@ -12,7 +12,8 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "example": "tsc && node dist/examples/diamond_test.js",
-    "example:bun": "bun run examples/diamond_test.ts"
+    "example:bun": "bun run examples/diamond_test.ts",
+    "test": "tsc && node --test dist/test/"
   },
   "dependencies": {
     "@msgpack/msgpack": "^3.0.0",
